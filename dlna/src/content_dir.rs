@@ -497,7 +497,11 @@ fn folder_object_id(config: &DlnaConfig, idx: usize) -> String {
 /// Find the displayed parent of a folder, respecting the optional root layout.
 fn folder_parent_id(config: &DlnaConfig, idx: usize) -> String {
 	let root_count = config.media_dirs.len();
-	let root_parent = if config.folders_only { ROOT_ID } else { FOLDER_ID };
+	let root_parent = if config.folders_only {
+		ROOT_ID
+	} else {
+		FOLDER_ID
+	};
 	if idx < root_count {
 		return root_parent.to_string();
 	}
@@ -860,7 +864,6 @@ mod tests {
 			.unwrap();
 		String::from_utf8(bytes.to_vec()).unwrap()
 	}
-
 
 	fn folders_only_config(multiple: bool) -> Arc<DlnaConfig> {
 		use std::path::PathBuf;
