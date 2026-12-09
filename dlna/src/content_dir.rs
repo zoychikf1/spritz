@@ -156,9 +156,17 @@ fn browse(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 
 	let (didl, returned, total_matches) = match (object_id.as_str(), browse_flag.as_str()) {
 		(ROOT_ID, "BrowseMetadata") => {
-			let child_count = (!video_idx.is_empty()) as usize
-				+ (!audio_idx.is_empty()) as usize
-				+ (folder_root_count > 0) as usize;
+			let child_count = if config.folders_only {
+				if config.media_dirs.len() == 1 {
+					config.folder_nodes.first().map_or(0, folder_child_count)
+				} else {
+					folder_root_count
+				}
+			} else {
+				(!video_idx.is_empty()) as usize
+					+ (!audio_idx.is_empty()) as usize
+					+ (folder_root_count > 0) as usize
+			};
 			let xml = format!(
 				r#"<container id="0" parentID="-1" restricted="1" childCount="{child_count}">
     <dc:title>Spritz</dc:title>
@@ -167,7 +175,14 @@ fn browse(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 			);
 			(didl_wrap(&[xml]), 1usize, 1usize)
 		}
-		(ROOT_ID, _) => {
+		(ROOT_ID, _) if config.folders_only && config.media_dirs.len() == 1 => {
+			if let Some(node) = config.folder_nodes.first() {
+				folder_children(ROOT_ID, node, start, count, config, &public_base)
+			} else {
+				(didl_wrap(&[]), 0, 0)
+			}
+		}
+		(ROOT_ID, _) if !config.folders_only => {
 			let mut containers = Vec::new();
 			if !video_idx.is_empty() {
 				containers.push(category_container_xml(VIDEO_ID, "Videos", video_idx.len()));
@@ -187,6 +202,9 @@ fn browse(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 			let slice = &containers[slice_start..slice_end];
 			(didl_wrap(slice), slice.len(), total)
 		}
+		(VIDEO_ID | AUDIO_ID | FOLDER_ID, _) if config.folders_only => {
+			return soap::err(soap::fault(701, "No Such Object"));
+		}
 		(VIDEO_ID, "BrowseMetadata") => {
 			let xml = category_container_xml(VIDEO_ID, "Videos", video_idx.len());
 			(didl_wrap(&[xml]), 1, 1)
@@ -201,7 +219,8 @@ fn browse(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 		}
 		(VIDEO_ID, _) => category_children(video_idx, VIDEO_ID, start, count, config, &public_base),
 		(AUDIO_ID, _) => category_children(audio_idx, AUDIO_ID, start, count, config, &public_base),
-		(FOLDER_ID, _) => {
+		(ROOT_ID | FOLDER_ID, _) => {
+			let parent = object_id.as_str();
 			// Source roots, filtered to those with media in subtree.
 			let root_count = config.media_dirs.len();
 			let indices: Vec<usize> = config
@@ -222,7 +241,7 @@ fn browse(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 					config
 						.folder_nodes
 						.get(i)
-						.map(|node| folder_container_xml(i, FOLDER_ID, node))
+						.map(|node| folder_container_xml(i, parent, node))
 				})
 				.collect();
 			(didl_wrap(&entries), entries.len(), total)
@@ -232,6 +251,9 @@ fn browse(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 				Ok(i) => i,
 				Err(_) => return soap::err(soap::fault(701, "No Such Object")),
 			};
+			if config.folders_only && config.media_dirs.len() == 1 && idx == 0 {
+				return soap::err(soap::fault(701, "No Such Object"));
+			}
 			let node = match config.folder_nodes.get(idx) {
 				Some(n) => n,
 				None => return soap::err(soap::fault(701, "No Such Object")),
@@ -241,7 +263,7 @@ fn browse(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 				let xml = folder_container_xml_with_parent(idx, &parent_id, node);
 				(didl_wrap(&[xml]), 1, 1)
 			} else {
-				folder_children(idx, node, start, count, config, &public_base)
+				folder_children(id, node, start, count, config, &public_base)
 			}
 		}
 		(id, flag) if parse_item_id(id).is_some() => {
@@ -319,7 +341,12 @@ fn search(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 		.filter_map(|&i| {
 			config.media_files.get(i).and_then(|p| {
 				let oid = item_id(&object_id, i);
-				item_xml(i, p, &oid, &object_id, config, &public_base)
+				let parent = if config.folders_only {
+					folder_parent_for_media(config, i)
+				} else {
+					object_id.clone()
+				};
+				item_xml(i, p, &oid, &parent, config, &public_base)
 			})
 		})
 		.collect();
@@ -339,6 +366,7 @@ fn search(headers: &HeaderMap, body: &str, config: &DlnaConfig) -> Response {
 fn search_candidates(object_id: &str, config: &DlnaConfig) -> Option<Vec<usize>> {
 	Some(match object_id {
 		ROOT_ID => (0..config.media_files.len()).collect(),
+		VIDEO_ID | AUDIO_ID | FOLDER_ID if config.folders_only => return None,
 		VIDEO_ID => config.video_idx.clone(),
 		AUDIO_ID => config.audio_idx.clone(),
 		FOLDER_ID => {
@@ -350,7 +378,9 @@ fn search_candidates(object_id: &str, config: &DlnaConfig) -> Option<Vec<usize>>
 		}
 		id if id.starts_with("f:") => {
 			let idx = id[2..].parse::<usize>().ok()?;
-			if idx >= config.folder_nodes.len() {
+			if idx >= config.folder_nodes.len()
+				|| (config.folders_only && config.media_dirs.len() == 1 && idx == 0)
+			{
 				return None;
 			}
 			folder_subtree_media(config, idx)
@@ -456,23 +486,31 @@ fn folder_container_xml_with_parent(
 	)
 }
 
-/// Find the parent id for a given folder node. Source roots live under the
-/// "By folder" container (F); nested folders under their containing folder (f:N).
+fn folder_object_id(config: &DlnaConfig, idx: usize) -> String {
+	if config.folders_only && config.media_dirs.len() == 1 && idx == 0 {
+		ROOT_ID.to_string()
+	} else {
+		format!("f:{idx}")
+	}
+}
+
+/// Find the displayed parent of a folder, respecting the optional root layout.
 fn folder_parent_id(config: &DlnaConfig, idx: usize) -> String {
 	let root_count = config.media_dirs.len();
+	let root_parent = if config.folders_only { ROOT_ID } else { FOLDER_ID };
 	if idx < root_count {
-		return FOLDER_ID.to_string();
+		return root_parent.to_string();
 	}
 	for (parent_idx, node) in config.folder_nodes.iter().enumerate() {
 		if node.subfolder_indices.contains(&idx) {
-			return format!("f:{parent_idx}");
+			return folder_object_id(config, parent_idx);
 		}
 	}
-	FOLDER_ID.to_string()
+	root_parent.to_string()
 }
 
 fn folder_children(
-	idx: usize,
+	self_id: &str,
 	node: &crate::FolderNode,
 	start: usize,
 	count: usize,
@@ -481,19 +519,18 @@ fn folder_children(
 ) -> (String, usize, usize) {
 	let total = node.subfolder_indices.len() + node.media_indices.len();
 	let (slice_start, slice_end) = page_slice(start, count, total);
-	let self_id = format!("f:{idx}");
 	let mut entries = Vec::with_capacity(slice_end - slice_start);
 	for i in slice_start..slice_end {
 		if i < node.subfolder_indices.len() {
 			let sub_i = node.subfolder_indices[i];
 			if let Some(sub) = config.folder_nodes.get(sub_i) {
-				entries.push(folder_container_xml(sub_i, &self_id, sub));
+				entries.push(folder_container_xml(sub_i, self_id, sub));
 			}
 		} else {
 			let media_i = node.media_indices[i - node.subfolder_indices.len()];
 			if let Some(path) = config.media_files.get(media_i) {
-				let oid = item_id(&self_id, media_i);
-				if let Some(item) = item_xml(media_i, path, &oid, &self_id, config, public_base) {
+				let oid = item_id(self_id, media_i);
+				if let Some(item) = item_xml(media_i, path, &oid, self_id, config, public_base) {
 					entries.push(item);
 				}
 			}
@@ -534,10 +571,14 @@ fn parse_item_id(id: &str) -> Option<(&'static str, usize)> {
 fn folder_parent_for_media(config: &DlnaConfig, media_idx: usize) -> String {
 	for (i, node) in config.folder_nodes.iter().enumerate() {
 		if node.media_indices.contains(&media_idx) {
-			return format!("f:{i}");
+			return folder_object_id(config, i);
 		}
 	}
-	FOLDER_ID.to_string()
+	if config.folders_only {
+		ROOT_ID.to_string()
+	} else {
+		FOLDER_ID.to_string()
+	}
 }
 
 fn matches_search(title: &str, mime: &str, criteria: &str) -> bool {
@@ -793,6 +834,7 @@ mod tests {
 			local_ip: "127.0.0.1".parse().unwrap(),
 			http_ipv4: true,
 			http_ipv6: false,
+			folders_only: false,
 			media_dirs: vec![],
 			media_files: vec![],
 			media_sizes: vec![],
@@ -817,6 +859,82 @@ mod tests {
 			.await
 			.unwrap();
 		String::from_utf8(bytes.to_vec()).unwrap()
+	}
+
+
+	fn folders_only_config(multiple: bool) -> Arc<DlnaConfig> {
+		use std::path::PathBuf;
+
+		let mut config = empty_config();
+		let cfg = Arc::get_mut(&mut config).unwrap();
+		cfg.folders_only = true;
+		let root = PathBuf::from("movies");
+		let nested = root.join("series");
+		cfg.media_dirs.push(root.clone());
+		cfg.media_files.push(root.join("film.mkv"));
+		cfg.media_files.push(nested.join("episode.mkv"));
+		cfg.video_idx = vec![0, 1];
+		cfg.folder_nodes.push(crate::FolderNode {
+			path: root,
+			display_name: "movies".into(),
+			subfolder_indices: vec![if multiple { 2 } else { 1 }],
+			media_indices: vec![0],
+		});
+		if multiple {
+			let other = PathBuf::from("other");
+			cfg.media_dirs.push(other.clone());
+			cfg.media_files.push(other.join("another.mkv"));
+			cfg.video_idx.push(2);
+			cfg.folder_nodes.push(crate::FolderNode {
+				path: other,
+				display_name: "other".into(),
+				subfolder_indices: vec![],
+				media_indices: vec![2],
+			});
+		}
+		cfg.folder_nodes.push(crate::FolderNode {
+			path: nested,
+			display_name: "series".into(),
+			subfolder_indices: vec![],
+			media_indices: vec![1],
+		});
+		config
+	}
+
+	#[tokio::test]
+	async fn folders_only_single_root_exposes_children_and_consistent_metadata() {
+		let config = folders_only_config(false);
+		let children = "<ObjectID>0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>";
+		let result = soap_call(&config, "Browse", children).await;
+		assert!(result.contains("film.mkv"));
+		assert!(result.contains("series"));
+		assert!(!result.contains("By folder"));
+		assert!(!result.contains("Videos"));
+		assert!(result.contains("<TotalMatches>2</TotalMatches>"));
+		assert!(result.contains("id=&quot;f:1&quot; parentID=&quot;0&quot;"));
+		assert!(result.contains("id=&quot;m:0&quot; parentID=&quot;0&quot;"));
+
+		let metadata = "<ObjectID>f:1</ObjectID><BrowseFlag>BrowseMetadata</BrowseFlag>";
+		let result = soap_call(&config, "Browse", metadata).await;
+		assert!(result.contains("id=&quot;f:1&quot; parentID=&quot;0&quot;"));
+		let metadata = "<ObjectID>m:0</ObjectID><BrowseFlag>BrowseMetadata</BrowseFlag>";
+		let result = soap_call(&config, "Browse", metadata).await;
+		assert!(result.contains("id=&quot;m:0&quot; parentID=&quot;0&quot;"));
+	}
+
+	#[tokio::test]
+	async fn folders_only_multiple_roots_expose_named_folders() {
+		let config = folders_only_config(true);
+		let children = "<ObjectID>0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>";
+		let result = soap_call(&config, "Browse", children).await;
+		assert!(result.contains("id=&quot;f:0&quot; parentID=&quot;0&quot;"));
+		assert!(result.contains("id=&quot;f:1&quot; parentID=&quot;0&quot;"));
+		assert!(!result.contains("film.mkv"));
+		assert!(result.contains("<TotalMatches>2</TotalMatches>"));
+		let children = "<ObjectID>f:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>";
+		let result = soap_call(&config, "Browse", children).await;
+		assert!(result.contains("film.mkv"));
+		assert!(result.contains("id=&quot;f:2&quot; parentID=&quot;f:0&quot;"));
 	}
 
 	#[tokio::test]
@@ -868,6 +986,7 @@ mod tests {
 			local_ip: "127.0.0.1".parse().unwrap(),
 			http_ipv4: true,
 			http_ipv6: false,
+			folders_only: false,
 			media_dirs: vec![tmp.path().to_path_buf()],
 			media_files: vec![movie.clone()],
 			media_sizes: vec![1],
@@ -908,6 +1027,7 @@ mod tests {
 			local_ip: "127.0.0.1".parse().unwrap(),
 			http_ipv4: true,
 			http_ipv6: false,
+			folders_only: false,
 			media_dirs: vec![tmp.path().to_path_buf()],
 			media_files: vec![movie.clone()],
 			media_sizes: vec![1],
@@ -944,6 +1064,7 @@ mod tests {
 			local_ip: "127.0.0.1".parse().unwrap(),
 			http_ipv4: true,
 			http_ipv6: false,
+			folders_only: false,
 			media_dirs: vec![tmp.path().to_path_buf()],
 			media_files: vec![movie.clone()],
 			media_sizes: vec![1],
@@ -979,6 +1100,7 @@ mod tests {
 			local_ip: "127.0.0.1".parse().unwrap(),
 			http_ipv4: true,
 			http_ipv6: false,
+			folders_only: false,
 			media_dirs: vec![tmp.path().to_path_buf()],
 			media_files: vec![movie.clone()],
 			media_sizes: vec![1],

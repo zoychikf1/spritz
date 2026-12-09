@@ -33,6 +33,7 @@ fn identity() -> Identity {
 		local_ip: "127.0.0.1".parse().unwrap(),
 		http_ipv4: true,
 		http_ipv6: false,
+		folders_only: false,
 		clients: Default::default(),
 	}
 }

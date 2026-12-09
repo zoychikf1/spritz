@@ -746,6 +746,7 @@ mod tests {
 			local_ip: ip.parse().unwrap(),
 			http_ipv4: v4,
 			http_ipv6: v6,
+			folders_only: false,
 			media_dirs: vec![],
 			media_files: vec![],
 			media_sizes: vec![],

@@ -38,6 +38,8 @@ pub struct DlnaConfig {
 	pub http_ipv4: bool,
 	/// The HTTP socket accepts IPv6 connections.
 	pub http_ipv6: bool,
+	/// Expose source folders directly instead of the category containers.
+	pub folders_only: bool,
 	pub media_dirs: Vec<PathBuf>,
 	pub media_files: Vec<PathBuf>,
 	/// File sizes parallel to `media_files`; 0 when stat() failed.

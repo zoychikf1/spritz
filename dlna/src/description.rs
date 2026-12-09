@@ -244,6 +244,7 @@ mod tests {
 				local_ip: "127.0.0.1".parse().unwrap(),
 				http_ipv4: true,
 				http_ipv6: false,
+				folders_only: false,
 				media_dirs: vec![],
 				media_files: vec![],
 				media_sizes: vec![],

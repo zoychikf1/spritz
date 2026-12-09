@@ -47,6 +47,8 @@ pub struct ServeOptions {
 	pub allow_remote: bool,
 	/// Watch the folders and reload the library when they change.
 	pub watch: bool,
+	/// Expose physical folders directly at the DLNA root.
+	pub folders_only: bool,
 }
 
 pub async fn start_server(opts: ServeOptions) -> anyhow::Result<()> {
@@ -57,6 +59,7 @@ pub async fn start_server(opts: ServeOptions) -> anyhow::Result<()> {
 		folders,
 		allow_remote,
 		watch,
+		folders_only,
 	} = opts;
 	let media_dirs = unique_canonical_roots(&folders);
 	if media_dirs.is_empty() {
@@ -109,6 +112,7 @@ pub async fn start_server(opts: ServeOptions) -> anyhow::Result<()> {
 			local_ip: ip,
 			http_ipv4: bound.ipv4,
 			http_ipv6: bound.ipv6,
+			folders_only,
 			clients: clients.clone(),
 		},
 		tokio::runtime::Handle::current(),
@@ -1142,6 +1146,7 @@ mod tests {
 			local_ip: addr.ip(),
 			http_ipv4: true,
 			http_ipv6: false,
+			folders_only: false,
 			media_dirs: vec![],
 			media_files: vec![],
 			media_sizes: vec![],
