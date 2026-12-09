@@ -32,6 +32,10 @@ struct Cli {
 	/// interrupting playback
 	#[arg(long)]
 	watch: bool,
+
+	/// Browse the physical folder hierarchy directly at the DLNA root
+	#[arg(long)]
+	folders_only: bool,
 }
 
 #[tokio::main]
@@ -65,6 +69,7 @@ async fn main() -> anyhow::Result<()> {
 		folders,
 		allow_remote: cli.allow_remote,
 		watch: cli.watch,
+		folders_only: cli.folders_only,
 	};
 	if let Err(e) = api::start_server(options).await {
 		tracing::error!("Server error: {e}");

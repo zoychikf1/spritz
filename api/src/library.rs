@@ -40,6 +40,7 @@ pub struct Identity {
 	/// The HTTP socket accepts IPv4 / IPv6 connections (from [`crate::BoundHttp`]).
 	pub http_ipv4: bool,
 	pub http_ipv6: bool,
+	pub folders_only: bool,
 	/// Client progress. One per server, shared by every snapshot so a reload keeps it.
 	pub clients: dlna::clients::ClientTracker,
 }
@@ -487,6 +488,7 @@ impl Library {
 			media_dates: entries.iter().map(|e| e.date.clone()).collect(),
 			http_ipv4: identity.http_ipv4,
 			http_ipv6: identity.http_ipv6,
+			folders_only: identity.folders_only,
 			// Empty for files not probed yet; a background probe fills them in.
 			probes: dlna::ProbeCache::shared(
 				entries.iter().map(|e| e.duration.clone()).collect(),
@@ -965,6 +967,7 @@ mod tests {
 			local_ip: "127.0.0.1".parse().unwrap(),
 			http_ipv4: true,
 			http_ipv6: false,
+			folders_only: false,
 			clients: Default::default(),
 		}
 	}

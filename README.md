@@ -36,7 +36,7 @@ DLNA clients (including most modern TVs, Apple TV (via Infuse or VLC), PS5, Xbox
 - Runs from a single command, `spritz` — zero config, zero state
 - Announces itself via SSDP/UPnP, so clients find it without typing an IP
 - Serves one or more folders (recursively, subdirectories are indexed automatically) from a single instance
-- Presents three browse views at the root: `Videos`, `Music`, and `By folder` (the on-disk structure)
+- Presents three browse views at the root: `Videos`, `Music`, and `By folder` (the on-disk structure), or an optional direct folder view with `--folders-only`
 - Supports video and audio formats (MP4/MKV/AVI/MOV/... and MP3/FLAC/OGG/...)
 - Implements `ContentDirectory:1` and `ConnectionManager:1` for DLNA Browse and Search
 - Advertises sidecar subtitles (`.srt` / `.vtt` / `.ass` / `.ssa`) next to matching media files, including language-tagged ones (`Movie.en.srt`, `Movie.sv.forced.srt`)
@@ -109,6 +109,7 @@ Options:
                      anyone who can reach this computer can browse and stream the folders
       --watch        Watch the folders and update the library when files change, without
                      interrupting playback
+      --folders-only Browse the physical folder hierarchy directly at the DLNA root
   -h, --help         Print help
   -V, --version      Print version
 ```
@@ -176,6 +177,8 @@ The full protocol is in [PROTOCOL.md](PROTOCOL.md).
 
 ## Smart TVs, game consoles, or media players (DLNA)
 Open your TV's Media Server or Network source. Spritz should show up within a few seconds. Inside, you'll see three containers — `Videos`, `Music`, and `By folder`. The first two are flat lists of every file by type; `By folder` mirrors your on-disk directory structure so you can navigate Shows → Season 1 → ep1.mkv the way you'd expect.
+
+With `--folders-only`, a single shared folder's contents appear directly at the DLNA root; with multiple shared folders, their names appear directly at the root. The default layout remains available for clients that expect only containers at the root (including some Infuse clients). The M3U endpoint and watch mode are unchanged.
 
 ## VLC
 `Media → Open Network Stream → http://<your-spritz-server-ip>:8080/spritz`, or browse via `View → Playlist → Local Network → Universal Plug and Play`. VLC only scans at startup and when it receives a NOTIFY packet, so if it doesn't appear, restart VLC once Spritz is already running.
